@@ -1,13 +1,13 @@
 # Copyright 2016, 2023 John Rofrano. All Rights Reserved.
 #
-# Licensed under the Apache License, Version 2.0 (the 'License');
+# Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 # https://www.apache.org/licenses/LICENSE-2.0
 #
 # Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an 'AS IS' BASIS,
+# distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
@@ -26,11 +26,11 @@ Attributes:
 name (string) - the name of the product
 description (string) - the description the product belongs to (i.e., dog, cat)
 available (boolean) - True for products that are available for adoption
-
 """
+
 import logging
 from enum import Enum
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 
@@ -88,9 +88,7 @@ class Product(db.Model):
         return f"<Product {self.name} id=[{self.id}]>"
 
     def create(self):
-        """
-        Creates a Product to the database
-        """
+        """Creates a Product to the database"""
         logger.info("Creating %s", self.name)
         # id must be none to generate next primary key
         self.id = None  # pylint: disable=invalid-name
@@ -98,9 +96,7 @@ class Product(db.Model):
         db.session.commit()
 
     def update(self):
-        """
-        Updates a Product to the database
-        """
+        """Updates a Product to the database"""
         logger.info("Saving %s", self.name)
         if not self.id:
             raise DataValidationError("Update called with empty ID field")
@@ -120,7 +116,7 @@ class Product(db.Model):
             "description": self.description,
             "price": str(self.price),
             "available": self.available,
-            "category": self.category.name  # convert enum to string
+            "category": self.category.name,  # convert enum to string
         }
 
     def deserialize(self, data: dict):
@@ -130,19 +126,32 @@ class Product(db.Model):
             data (dict): A dictionary containing the Product data
         """
         try:
+            if not isinstance(data, dict):
+                raise DataValidationError("Invalid product: body of request contained bad or no data")
+
             self.name = data["name"]
             self.description = data["description"]
-            self.price = Decimal(data["price"])
+
+            # price: ensure numeric
+            try:
+                self.price = Decimal(data["price"])
+            except (InvalidOperation, TypeError, KeyError) as error:
+                raise DataValidationError("Invalid type for price") from error
+
+            # available: must be bool
             if isinstance(data["available"], bool):
                 self.available = data["available"]
             else:
                 raise DataValidationError(
-                    "Invalid type for boolean [available]: "
-                    + str(type(data["available"]))
+                    "Invalid type for boolean [available]: " + str(type(data["available"]))
                 )
-            self.category = getattr(Category, data["category"])  # create enum from string
-        except AttributeError as error:
-            raise DataValidationError("Invalid attribute: " + error.args[0]) from error
+
+            # category from string -> enum
+            try:
+                self.category = getattr(Category, data["category"])
+            except Exception as error:
+                raise DataValidationError("Invalid attribute: category") from error
+
         except KeyError as error:
             raise DataValidationError("Invalid product: missing " + error.args[0]) from error
         except TypeError as error:
@@ -160,11 +169,9 @@ class Product(db.Model):
         """Initializes the database session
 
         :param app: the Flask app
-        :type data: Flask
-
+        :type app: Flask
         """
         logger.info("Initializing database")
-        # This is where we initialize SQLAlchemy from the Flask app
         db.init_app(app)
         app.app_context().push()
         db.create_all()  # make our sqlalchemy tables
@@ -181,69 +188,36 @@ class Product(db.Model):
 
         :param product_id: the id of the Product to find
         :type product_id: int
-
         :return: an instance with the product_id, or None if not found
         :rtype: Product
-
         """
         logger.info("Processing lookup for id %s ...", product_id)
         return cls.query.get(product_id)
 
     @classmethod
     def find_by_name(cls, name: str) -> list:
-        """Returns all Products with the given name
-
-        :param name: the name of the Products you want to match
-        :type name: str
-
-        :return: a collection of Products with that name
-        :rtype: list
-
-        """
+        """Returns all Products with the given name"""
         logger.info("Processing name query for %s ...", name)
         return cls.query.filter(cls.name == name)
 
     @classmethod
     def find_by_price(cls, price: Decimal) -> list:
-        """Returns all Products with the given price
-
-        :param price: the price to search for
-        :type name: float
-
-        :return: a collection of Products with that price
-        :rtype: list
-
-        """
+        """Returns all Products with the given price"""
         logger.info("Processing price query for %s ...", price)
         price_value = price
         if isinstance(price, str):
+            # allow string inputs (used by tests to hit this branch)
             price_value = Decimal(price.strip(' "'))
         return cls.query.filter(cls.price == price_value)
 
     @classmethod
     def find_by_availability(cls, available: bool = True) -> list:
-        """Returns all Products by their availability
-
-        :param available: True for products that are available
-        :type available: str
-
-        :return: a collection of Products that are available
-        :rtype: list
-
-        """
+        """Returns all Products by their availability"""
         logger.info("Processing available query for %s ...", available)
         return cls.query.filter(cls.available == available)
 
     @classmethod
     def find_by_category(cls, category: Category = Category.UNKNOWN) -> list:
-        """Returns all Products by their Category
-
-        :param category: values are ['MALE', 'FEMALE', 'UNKNOWN']
-        :type available: enum
-
-        :return: a collection of Products that are available
-        :rtype: list
-
-        """
+        """Returns all Products by their Category"""
         logger.info("Processing category query for %s ...", category.name)
         return cls.query.filter(cls.category == category)
